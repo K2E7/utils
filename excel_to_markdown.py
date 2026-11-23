@@ -94,3 +94,59 @@ class ClipboardApp:
         return 0
 
     def watch(self, include_single_column: bool = False) -> None:
+        # Do not rewrite something that was in the clipboard before monitoring began.
+        self.last_seen = self.read()
+        print("Watching for copied Excel tables. Copy cells, then paste Markdown. Ctrl+C to stop.")
+        if not include_single_column:
+            print("(For single-column ranges, use one-shot mode or --include-single-column.)")
+
+        def poll() -> None:
+            source = self.read()
+            if source is not None and source != self.last_seen:
+                self.last_seen = source
+                # Default: only auto-convert tab-delimited selections to avoid
+                # changing unrelated copied multiline paragraphs.
+                candidate = "\t" in source or (
+                    include_single_column and ("\r" in source or "\n" in source)
+                )
+                if candidate:
+                    try:
+                        markdown = excel_text_to_markdown(source)
+                        self.write(markdown)
+                        self.last_seen = markdown  # Don't process our own output.
+                        print("Converted copied table to Markdown.", flush=True)
+                    except (ValueError, tk.TclError):
+                        pass
+            self.root.after(75, poll)
+
+        self.root.after(75, poll)
+        try:
+            self.root.mainloop()
+        except KeyboardInterrupt:
+            pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Convert copied Excel data into a Markdown table.")
+    parser.add_argument("--watch", action="store_true", help="Automatically convert newly copied tab-delimited tables")
+    parser.add_argument(
+        "--include-single-column",
+        action="store_true",
+        help="In watch mode, also convert newline-separated text (including one-column ranges)",
+    )
+    args = parser.parse_args()
+
+    try:
+        app = ClipboardApp()
+    except tk.TclError as exc:
+        print(f"Clipboard unavailable: {exc}", file=sys.stderr)
+        return 1
+
+    if args.watch:
+        app.watch(args.include_single_column)
+        return 0
+    return app.once()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
